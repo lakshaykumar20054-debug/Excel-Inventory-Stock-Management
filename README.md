@@ -1,12 +1,16 @@
 # Inventory & Stock Movement Analysis (Excel)
 
-## Dataset source
-UCI Online Retail: https://archive.ics.uci.edu/dataset/352/online+retail
+**Tools:** Python, pandas, Excel, openpyxl.
 
-The source records historical sales, not warehouse stock. Analyze product movement and demand velocity only. It does not provide on-hand quantities, supplier lead times or reorder points.
+## Genuine dataset
+- Source: UCI Machine Learning Repository — Online Retail
+- DOI: https://doi.org/10.24432/C5BW33
+- License: CC BY 4.0
+- 541,909 historical transaction lines.
 
-## Project workflow
-See the reproducible analysis artifact in project_artifacts/Inventory_Analysis_Guide.md. Download the source dataset from the provider before running/importing it. Keep the original source citation and license with any derived work.
+## Build the workbook
+Install pandas and openpyxl, place the official UCI Online Retail.xlsx file in data/, then run: python build_inventory_workbook.py
+The generator creates Inventory_Stock_Movement_Analysis.xlsx with product movement, units sold, order frequency, sales value, active months, monthly trend and country demand. GitHub Actions builds and publishes it automatically.
 
-## Current delivery status
-The README and project artifact are being added to this repository. Binary workbook/dashboard files and verified screenshots are not claimed as complete unless they are present in the repository.
+## Important limitation
+This is sales transaction history, not a warehouse stock ledger. It does not contain current on-hand quantity, supplier lead time, reorder point or inventory cost. The workbook therefore measures historical product movement and demand velocity only; it does not claim to calculate stock availability or replenishment quantities.
