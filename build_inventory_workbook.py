@@ -11,6 +11,12 @@ SOURCE=ROOT/"data"/"Online Retail.xlsx"
 OUT=ROOT/"Inventory_Stock_Movement_Analysis.xlsx"
 if not SOURCE.exists(): raise FileNotFoundError("Run source download first: data/Online Retail.xlsx")
 df=pd.read_excel(SOURCE,engine="openpyxl")
+if len(df) != 541909:
+    raise ValueError(f"Unexpected UCI source row count: {len(df):,}; expected 541,909.")
+required={"InvoiceNo","StockCode","Description","Quantity","InvoiceDate","UnitPrice","Country"}
+missing=required.difference(df.columns)
+if missing:
+    raise ValueError(f"Missing required UCI columns: {sorted(missing)}")
 df["InvoiceDate"]=pd.to_datetime(df["InvoiceDate"],errors="coerce")
 df["Quantity"]=pd.to_numeric(df["Quantity"],errors="coerce")
 df["UnitPrice"]=pd.to_numeric(df["UnitPrice"],errors="coerce")
@@ -71,5 +77,35 @@ for row in read.iter_rows():
     if row[0].row==1:
         for c in row: c.font=Font(bold=True,color=white); c.fill=PatternFill("solid",fgColor=navy)
     row[1].alignment=Alignment(wrap_text=True)
+# Consistent worksheet presentation and sensible column widths.
+for sheet in wb.worksheets:
+    sheet.freeze_panes = "A3" if sheet.title in {"Product Movement","Monthly Trend","Country Demand"} else "A2"
+    for row in sheet.iter_rows():
+        for cell in row:
+            if cell.row == 1:
+                cell.fill = PatternFill("solid", fgColor=navy)
+                cell.font = Font(bold=True, color=white)
+            elif cell.row == 2 and sheet.title in {"Product Movement","Monthly Trend","Country Demand"}:
+                cell.fill = PatternFill("solid", fgColor=teal)
+                cell.font = Font(bold=True, color=white)
+    if sheet.title != "Dashboard" and sheet.title != "Read Me":
+        sheet.auto_filter.ref = sheet.dimensions
+    for col_cells in sheet.columns:
+        letter = get_column_letter(col_cells[0].column)
+        max_len = min(max(len(str(cell.value or "")) for cell in col_cells[:250]) + 2, 38)
+        sheet.column_dimensions[letter].width = max(12, max_len)
+
+wb.active = 0
 wb.save(OUT)
-print(f"Created {OUT.name}; source rows={len(df):,}; valid lines={len(valid):,}; products={valid['StockCode'].nunique():,}")
+
+# Re-open the produced file and validate workbook structure and chart objects.
+check = __import__("openpyxl").load_workbook(OUT, read_only=False, data_only=False)
+expected = {"Dashboard","Product Movement","Monthly Trend","Country Demand","Read Me"}
+missing_sheets = expected.difference(check.sheetnames)
+if missing_sheets:
+    raise RuntimeError(f"Workbook missing sheets: {sorted(missing_sheets)}")
+if len(check["Dashboard"]._charts) != 2:
+    raise RuntimeError(f"Expected 2 dashboard charts; found {len(check['Dashboard']._charts)}.")
+check.close()
+print(f"VALIDATION PASS: {len(expected)} sheets; 2 embedded charts; source rows={len(df):,}.")
+print(f"Created {OUT.name}; valid lines={len(valid):,}; products={valid['StockCode'].nunique():,}")
