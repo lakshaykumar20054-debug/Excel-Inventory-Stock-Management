@@ -29,3 +29,7 @@ The build script checks the expected 541,909 source rows and re-opens the genera
 - Sales value = Quantity × UnitPrice; it is not profit or inventory valuation.
 - Cancelled invoices and non-positive quantity/price lines are excluded from movement KPIs.
 - No current inventory, reorder recommendation or supplier performance claim can be made from UCI Online Retail alone.
+
+
+## Automated build status
+GitHub Actions downloads the complete UCI source, rebuilds the workbook, validates all five sheets and both dashboard charts, and publishes the resulting `.xlsx` file. The 20-row `inventory_data.csv` remains clearly labeled synthetic practice data; it is not used to claim real inventory balances.
