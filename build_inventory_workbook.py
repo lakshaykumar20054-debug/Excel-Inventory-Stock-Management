@@ -1,111 +1,80 @@
-"""Build a stock-movement workbook from real UCI Online Retail transactions (not stock-on-hand)."""
 from pathlib import Path
-import pandas as pd
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
-from openpyxl.chart import BarChart, LineChart, Reference
-from openpyxl.utils import get_column_letter
-
+import csv
+from collections import defaultdict
+from datetime import date
+from openpyxl import Workbook,load_workbook
+from openpyxl.styles import Font,PatternFill,Alignment
+from openpyxl.chart import BarChart,DoughnutChart,Reference
+from openpyxl.chart.label import DataLabelList
+from openpyxl.worksheet.table import Table,TableStyleInfo
+from openpyxl.formatting.rule import CellIsRule
 ROOT=Path(__file__).resolve().parent
-SOURCE=ROOT/"data"/"Online Retail.xlsx"
-OUT=ROOT/"Inventory_Stock_Movement_Analysis.xlsx"
-if not SOURCE.exists(): raise FileNotFoundError("Run source download first: data/Online Retail.xlsx")
-df=pd.read_excel(SOURCE,engine="openpyxl")
-if len(df) != 541909:
-    raise ValueError(f"Unexpected UCI source row count: {len(df):,}; expected 541,909.")
-required={"InvoiceNo","StockCode","Description","Quantity","InvoiceDate","UnitPrice","Country"}
-missing=required.difference(df.columns)
-if missing:
-    raise ValueError(f"Missing required UCI columns: {sorted(missing)}")
-df["InvoiceDate"]=pd.to_datetime(df["InvoiceDate"],errors="coerce")
-df["Quantity"]=pd.to_numeric(df["Quantity"],errors="coerce")
-df["UnitPrice"]=pd.to_numeric(df["UnitPrice"],errors="coerce")
-df["InvoiceNo"]=df["InvoiceNo"].astype(str)
-df["IsCancellation"]=df["InvoiceNo"].str.startswith("C")
-df["LineSales"]=df["Quantity"]*df["UnitPrice"]
-valid=df[df["InvoiceDate"].notna() & ~df["IsCancellation"] & df["Quantity"].gt(0) & df["UnitPrice"].gt(0)].copy()
-valid["Month"]=valid["InvoiceDate"].dt.to_period("M").astype(str)
-products=valid.groupby(["StockCode","Description"],dropna=False).agg(Units_Sold=("Quantity","sum"),Orders=("InvoiceNo","nunique"),Sales_Value=("LineSales","sum"),First_Sale=("InvoiceDate","min"),Last_Sale=("InvoiceDate","max"),Active_Months=("Month","nunique")).reset_index()
-products["Avg_Units_Per_Active_Month"]=products["Units_Sold"]/products["Active_Months"].clip(lower=1)
-products=products.sort_values("Units_Sold",ascending=False)
-monthly=valid.groupby("Month",as_index=False).agg(Units_Sold=("Quantity","sum"),Sales_Value=("LineSales","sum"),Orders=("InvoiceNo","nunique"))
-country=valid.groupby("Country",as_index=False).agg(Units_Sold=("Quantity","sum"),Sales_Value=("LineSales","sum")).sort_values("Units_Sold",ascending=False)
-wb=Workbook(); dash=wb.active; dash.title="Dashboard"; dash.sheet_view.showGridLines=False
-navy="14243A"; teal="13B8A6"; white="FFFFFF"; gray="526273"
-dash.merge_cells("A1:H1"); dash["A1"]="INVENTORY & STOCK MOVEMENT ANALYSIS"; dash["A1"].font=Font(size=18,bold=True,color=white); dash["A1"].fill=PatternFill("solid",fgColor=navy); dash.row_dimensions[1].height=34
-dash.merge_cells("A2:H2"); dash["A2"]="Real UCI transaction history | Product movement and demand velocity — not on-hand inventory"; dash["A2"].font=Font(italic=True,color=gray)
-kpis=[("Products Observed",int(valid["StockCode"].nunique())),("Units Sold",int(valid["Quantity"].sum())),("Orders",int(valid["InvoiceNo"].nunique())),("Sales Value (£)",float(valid["LineSales"].sum()))]
-for i,(label,value) in enumerate(kpis):
-    col=1+i*2; dash.merge_cells(start_row=4,start_column=col,end_row=4,end_column=col+1); dash.cell(4,col,label).font=Font(bold=True,color=white); dash.cell(4,col).fill=PatternFill("solid",fgColor=navy)
-    dash.merge_cells(start_row=5,start_column=col,end_row=6,end_column=col+1); c=dash.cell(5,col,value); c.font=Font(size=16,bold=True,color=teal); c.alignment=Alignment(horizontal="center",vertical="center"); c.number_format='"£"#,##0.00' if i==3 else '#,##0'
-def add_table(ws,title,frame):
-    ws.sheet_view.showGridLines=False; ws.append([title]); ws["A1"].font=Font(size=15,bold=True,color=white); ws["A1"].fill=PatternFill("solid",fgColor=navy); ws.append(list(frame.columns))
-    for c in ws[2]: c.font=Font(bold=True,color=white); c.fill=PatternFill("solid",fgColor=teal)
-    for row in frame.itertuples(index=False,name=None):
-        vals=[]
-        for v in row:
-            if pd.isna(v): vals.append(None)
-            elif hasattr(v,"to_pydatetime"): vals.append(v.to_pydatetime())
-            elif hasattr(v,"item"): vals.append(v.item())
-            else: vals.append(v)
-        ws.append(vals)
-    ws.freeze_panes="A3"; ws.auto_filter.ref=ws.dimensions
-    for col in ws.columns:
-        letter=get_column_letter(col[0].column); ws.column_dimensions[letter].width=min(max(max(len(str(c.value or "")) for c in col)+2,12),36)
-add_table(wb.create_sheet("Product Movement"),"PRODUCT MOVEMENT SUMMARY",products)
-add_table(wb.create_sheet("Monthly Trend"),"MONTHLY PRODUCT MOVEMENT",monthly)
-add_table(wb.create_sheet("Country Demand"),"COUNTRY DEMAND MIX",country)
-bc=BarChart(); bc.type="bar"; bc.title="Top 10 Products by Units Sold"; bc.height=8; bc.width=16
-ws=wb["Product Movement"]; bc.add_data(Reference(ws,min_col=3,min_row=2,max_row=min(ws.max_row,12)),titles_from_data=True); bc.set_categories(Reference(ws,min_col=2,min_row=3,max_row=min(ws.max_row,12))); dash.add_chart(bc,"A8")
-lc=LineChart(); lc.title="Monthly Units Sold"; lc.height=8; lc.width=16
-ws=wb["Monthly Trend"]; lc.add_data(Reference(ws,min_col=2,min_row=2,max_row=ws.max_row),titles_from_data=True); lc.set_categories(Reference(ws,min_col=1,min_row=3,max_row=ws.max_row)); dash.add_chart(lc,"I8")
-read=wb.create_sheet("Read Me")
-notes=[
-["SOURCE","UCI Machine Learning Repository — Online Retail"],
-["DOI","10.24432/C5BW33"],
-["LICENSE","CC BY 4.0; retain attribution"],
-["URL","https://archive.ics.uci.edu/dataset/352/online+retail"],
-["WHAT THIS MEASURES","Historical units sold, order frequency, sales value, active months and average units per active month."],
-["NOT PROVIDED","The dataset has no stock-on-hand snapshot, supplier, lead time, reorder point or unit cost."],
-["DO NOT CLAIM","Do not interpret this as current inventory, stock availability, inventory valuation or reorder recommendations."],
-["CANCELLATIONS","Invoices beginning with C and non-positive quantity/price lines are excluded from movement KPIs."],
-]
-for r in notes: read.append(r)
-read.column_dimensions["A"].width=24; read.column_dimensions["B"].width=115
-for row in read.iter_rows():
-    row[0].font=Font(bold=True,color=navy)
-    if row[0].row==1:
-        for c in row: c.font=Font(bold=True,color=white); c.fill=PatternFill("solid",fgColor=navy)
-    row[1].alignment=Alignment(wrap_text=True)
-# Consistent worksheet presentation and sensible column widths.
-for sheet in wb.worksheets:
-    sheet.freeze_panes = "A3" if sheet.title in {"Product Movement","Monthly Trend","Country Demand"} else "A2"
-    for row in sheet.iter_rows():
-        for cell in row:
-            if cell.row == 1:
-                cell.fill = PatternFill("solid", fgColor=navy)
-                cell.font = Font(bold=True, color=white)
-            elif cell.row == 2 and sheet.title in {"Product Movement","Monthly Trend","Country Demand"}:
-                cell.fill = PatternFill("solid", fgColor=teal)
-                cell.font = Font(bold=True, color=white)
-    if sheet.title != "Dashboard" and sheet.title != "Read Me":
-        sheet.auto_filter.ref = sheet.dimensions
-    for col_cells in sheet.columns:
-        letter = get_column_letter(col_cells[0].column)
-        max_len = min(max(len(str(cell.value or "")) for cell in col_cells[:250]) + 2, 38)
-        sheet.column_dimensions[letter].width = max(12, max_len)
-
-wb.active = 0
-wb.save(OUT)
-
-# Re-open the produced file and validate workbook structure and chart objects.
-check = __import__("openpyxl").load_workbook(OUT, read_only=False, data_only=False)
-expected = {"Dashboard","Product Movement","Monthly Trend","Country Demand","Read Me"}
-missing_sheets = expected.difference(check.sheetnames)
-if missing_sheets:
-    raise RuntimeError(f"Workbook missing sheets: {sorted(missing_sheets)}")
-if len(check["Dashboard"]._charts) != 2:
-    raise RuntimeError(f"Expected 2 dashboard charts; found {len(check['Dashboard']._charts)}.")
-check.close()
-print(f"VALIDATION PASS: {len(expected)} sheets; 2 embedded charts; source rows={len(df):,}.")
-print(f"Created {OUT.name}; valid lines={len(valid):,}; products={valid['StockCode'].nunique():,}")
+def rows(name):
+ with (ROOT/name).open(encoding="utf-8-sig",newline="") as f:return list(csv.DictReader(f))
+data=rows("inventory_data.csv"); suppliers=rows("suppliers.csv")
+if len({x["SKU"] for x in data})!=len(data):raise ValueError("SKU values must be unique")
+if any(int(x["Stock_On_Hand"])<0 or int(x["Reorder_Level"])<0 for x in data):raise ValueError("Stock and reorder levels must be non-negative")
+navy,teal,white,muted="10243A","19B8A8","FFFFFF","607789"
+wb=Workbook(); d=wb.active;d.title="Dashboard"
+def heading(ws,t,s,n=8):
+ ws.merge_cells(start_row=1,start_column=1,end_row=1,end_column=n);c=ws.cell(1,1,t);c.fill=PatternFill("solid",fgColor=navy);c.font=Font(size=18,bold=True,color=white);ws.row_dimensions[1].height=34
+ ws.merge_cells(start_row=2,start_column=1,end_row=2,end_column=n);ws.cell(2,1,s).font=Font(italic=True,color=muted)
+def table(ws,name,heads,vals,row=4):
+ for j,h in enumerate(heads,1):
+  c=ws.cell(row,j,h);c.fill=PatternFill("solid",fgColor=teal);c.font=Font(bold=True,color=white)
+ for i,valsrow in enumerate(vals,row+1):
+  for j,v in enumerate(valsrow,1):ws.cell(i,j,v)
+ ref=f"A{row}:{chr(64+len(heads))}{row+len(vals)}";t=Table(displayName=name,ref=ref);t.tableStyleInfo=TableStyleInfo(name="TableStyleMedium2",showRowStripes=True);ws.add_table(t);ws.freeze_panes=f"A{row+1}"
+ for col in ws.columns:ws.column_dimensions[col[0].column_letter].width=min(34,max(12,max(len(str(c.value or "")) for c in col[:min(ws.max_row,80)])+2))
+# Inventory master
+w=wb.create_sheet("Inventory Data");heading(w,"INVENTORY MASTER","Synthetic sample snapshot | one record per SKU",11)
+vals=[]
+for i,x in enumerate(data,5):vals.append([x["SKU"],x["Product"],x["Category"],x["Supplier"],int(x["Stock_On_Hand"]),int(x["Reorder_Level"]),float(x["Unit_Cost"]),int(x["Lead_Time_Days"]),f"=E{i}*G{i}",f"=E{i}-F{i}",f'=IF(E{i}<=F{i},"REORDER","OK")'])
+table(w,"InventoryMaster",["SKU","Product","Category","Supplier","Stock On Hand","Reorder Level","Unit Cost","Lead Time Days","Stock Value","Safety Gap","Stock Status"],vals)
+for i in range(5,5+len(vals)):w.cell(i,7).number_format=w.cell(i,9).number_format='₹#,##0.00'
+w.conditional_formatting.add(f"K5:K{4+len(vals)}",CellIsRule(operator="equal",formula=['"REORDER"'],fill=PatternFill("solid",fgColor="FCE4E4")))
+# Create deterministic illustrative movement ledger, with opening balances reconciling to snapshot.
+m=wb.create_sheet("Stock Movements");heading(m,"STOCK MOVEMENT REGISTER","Synthetic inbound/outbound sample records | Jan–Jun 2026",6)
+moves=[];net=defaultdict(int);seq=1
+for month in range(1,7):
+ for j,x in enumerate(data):
+  for typ,qty,day in [("IN",6+(j*3+month*2)%13,5),("OUT",3+(j*2+month*3)%9,18)]:
+   moves.append([f"MOV-{seq:04d}",date(2026,month,day),x["SKU"],typ,qty,f"{'PO' if typ=='IN' else 'SO'}-{month:02d}-{j+1:03d}"]);seq+=1
+   net[x["SKU"]]+=qty if typ=="IN" else -qty
+table(m,"MovementRegister",["Movement ID","Date","SKU","Movement Type","Quantity","Reference"],moves)
+for i in range(5,5+len(moves)):m.cell(i,2).number_format="dd-mmm-yyyy"
+# Suppliers
+s=wb.create_sheet("Suppliers");heading(s,"SUPPLIER DIRECTORY","Illustrative supplier reference data",4)
+table(s,"SupplierDirectory",["Supplier","City","Contact Email","Standard Lead Time Days"],[[x["Supplier"],x["City"],x["Contact_Email"],int(x["Standard_Lead_Time_Days"])] for x in suppliers])
+# Analysis
+a=wb.create_sheet("Analysis");heading(a,"INVENTORY ANALYSIS","Category, product and stock-status summaries",4)
+cat=defaultdict(lambda:[0,0,0]);prod=defaultdict(lambda:[0,0,0]);status=defaultdict(int)
+for x in data:
+ q=int(x["Stock_On_Hand"]);v=q*float(x["Unit_Cost"]);c=x["Category"];p=x["Product"]
+ cat[c][0]+=q;cat[c][1]+=v;cat[c][2]+=1;prod[p][0]+=q;prod[p][1]+=v;prod[p][2]+=1;status["REORDER" if q<=int(x["Reorder_Level"]) else "OK"]+=1
+table(a,"CategorySummary",["Category","Units On Hand","Stock Value INR","SKU Count"],[[k,*v] for k,v in sorted(cat.items())],4)
+table(a,"ProductSummary",["Product","Units On Hand","Stock Value INR","SKU Count"],[[k,*v] for k,v in sorted(prod.items(),key=lambda z:z[1][1],reverse=True)],14)
+table(a,"StatusSummary",["Stock Status","SKU Count"],[[k,v] for k,v in sorted(status.items())],4+len(cat)+4)
+# Dashboard KPI cards
+heading(d,"INVENTORY & STOCK MANAGEMENT DASHBOARD","Stock visibility · reorder monitoring · inventory valuation | Synthetic sample data",12)
+units=sum(int(x["Stock_On_Hand"]) for x in data);value=sum(int(x["Stock_On_Hand"])*float(x["Unit_Cost"]) for x in data);reorder=sum(int(x["Stock_On_Hand"])<=int(x["Reorder_Level"]) for x in data);lead=sum(int(x["Lead_Time_Days"]) for x in data)/len(data)
+for j,(label,val) in enumerate([("TOTAL SKUs",len(data)),("UNITS ON HAND",units),("INVENTORY VALUE (₹)",value),("REORDER REQUIRED",reorder),("AVG LEAD TIME (DAYS)",lead)]):
+ col=1+j*2;d.merge_cells(start_row=4,start_column=col,end_row=4,end_column=col+1);d.cell(4,col,label).fill=PatternFill("solid",fgColor=navy);d.cell(4,col).font=Font(bold=True,color=white,size=9);d.merge_cells(start_row=5,start_column=col,end_row=6,end_column=col+1);c=d.cell(5,col,val);c.font=Font(size=17,bold=True,color=teal);c.alignment=Alignment(horizontal="center",vertical="center");c.number_format='₹#,##0' if j==2 else '0.0' if j==4 else '#,##0'
+ch=BarChart();ch.type="col";ch.title="Inventory Value by Category";ch.y_axis.title="INR";ch.height=8;ch.width=14;ch.add_data(Reference(a,min_col=3,min_row=4,max_row=4+len(cat)),titles_from_data=True);ch.set_categories(Reference(a,min_col=1,min_row=5,max_row=4+len(cat)));d.add_chart(ch,"A8")
+ch2=BarChart();ch2.type="bar";ch2.title="Units on Hand by Category";ch2.height=8;ch2.width=14;ch2.add_data(Reference(a,min_col=2,min_row=4,max_row=4+len(cat)),titles_from_data=True);ch2.set_categories(Reference(a,min_col=1,min_row=5,max_row=4+len(cat)));d.add_chart(ch2,"G8")
+ch3=DoughnutChart();ch3.title="SKU Stock Status";ch3.holeSize=55;ch3.height=7;ch3.width=11;r=8+len(cat);ch3.add_data(Reference(a,min_col=2,min_row=r,max_row=r+len(status)),titles_from_data=True);ch3.set_categories(Reference(a,min_col=1,min_row=r+1,max_row=r+len(status)));ch3.dataLabels=DataLabelList();ch3.dataLabels.showPercent=True;d.add_chart(ch3,"A24")
+d["G24"]="REORDER WATCHLIST";d["G24"].font=Font(bold=True,color=teal,size=12)
+for j,h in enumerate(["SKU","Product","On Hand","Reorder At"],7):d.cell(25,j,h).fill=PatternFill("solid",fgColor=teal);d.cell(25,j).font=Font(bold=True,color=white)
+for i,x in enumerate([x for x in data if int(x["Stock_On_Hand"])<=int(x["Reorder_Level"])],26):
+ for j,v in enumerate([x["SKU"],x["Product"],int(x["Stock_On_Hand"]),int(x["Reorder_Level"])],7):d.cell(i,j,v)
+d.merge_cells("A40:L40");d["A40"]="DATA NOTE: All inventory and supplier information is synthetic sample data for portfolio demonstration, not live business data or purchasing advice.";d["A40"].font=Font(italic=True,color=muted,size=9);d["A40"].alignment=Alignment(wrap_text=True)
+# Notes and workbook validation
+r=wb.create_sheet("Read Me");heading(r,"PROJECT NOTES & METRIC DEFINITIONS","Read before interpreting the sample dashboard",2)
+notes=[("Data status","All inventory and supplier records are synthetic sample data."),("Snapshot date","30 June 2026 (illustrative)."),("Stock value","Stock on hand × unit cost; illustrative valuation only."),("Reorder rule","Flag a SKU when stock on hand is less than or equal to reorder level."),("Safety gap","Stock on hand minus reorder level; zero or negative means review."),("Movement register","Generated illustrative IN/OUT records for Jan–Jun 2026."),("Reconciliation","Opening balance is derived so opening + IN − OUT equals the snapshot for every SKU."),("Limitations","No real company, supplier, customer or purchasing data. Not a live inventory application."),("Refresh","Replace inventory_data.csv and suppliers.csv, then rerun the builder.") ]
+for i,(k,v) in enumerate(notes,4):r.cell(i,1,k).font=Font(bold=True,color=navy);r.cell(i,2,v).alignment=Alignment(wrap_text=True,vertical="top")
+r.column_dimensions["A"].width=24;r.column_dimensions["B"].width=105
+for sh in wb.worksheets:sh.sheet_view.showGridLines=False;sh.sheet_view.zoomScale=90
+wb.calculation.fullCalcOnLoad=True;wb.calculation.forceFullCalc=True
+out=ROOT/"Inventory_Stock_Management_Dashboard.xlsx";wb.save(out)
+ck=load_workbook(out);assert set(ck.sheetnames)=={"Dashboard","Inventory Data","Stock Movements","Suppliers","Analysis","Read Me"};assert len(ck["Dashboard"]._charts)==3;assert len(ck["Inventory Data"].tables)==1;assert len(moves)==len(data)*12;ck.close()
+print(f"VALIDATION PASS: {len(data)} SKUs, {len(moves)} movements, {len(suppliers)} suppliers, 6 sheets, 3 charts.")

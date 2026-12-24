@@ -1,48 +1,33 @@
-name: Build and publish inventory movement workbook
-
+name: Build inventory dashboard workbook
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore:
-      - "Inventory_Stock_Movement_Analysis.xlsx"
-  pull_request:
-    branches: [main]
-
+    paths:
+      - "inventory_data.csv"
+      - "suppliers.csv"
+      - "build_inventory_workbook.py"
+      - ".github/workflows/build-inventory-workbook.yml"
 permissions:
   contents: write
-
 jobs:
   build:
-    # Avoid an endless rebuild when the workflow itself publishes the workbook.
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install workbook dependencies
-        run: python -m pip install pandas openpyxl
-      - name: Download official UCI dataset
-        run: |
-          mkdir -p data
-          python - <<'PY'
-          from urllib.request import urlretrieve
-          url = "https://archive.ics.uci.edu/ml/machine-learning-databases/00352/Online%20Retail.xlsx"
-          urlretrieve(url, "data/Online Retail.xlsx")
-          PY
-      - name: Build formatted workbook
-        run: python build_inventory_workbook.py
-      - name: Publish workbook to repository
+      - run: python -m pip install -r requirements.txt
+      - run: python build_inventory_workbook.py
+      - name: Publish workbook
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Inventory_Stock_Movement_Analysis.xlsx
-          git diff --cached --quiet || (git commit -m "Publish generated inventory movement workbook" && git push)
+          git add Inventory_Stock_Management_Dashboard.xlsx
+          git diff --cached --quiet || (git commit -m "Build inventory stock management dashboard" && git push)
       - uses: actions/upload-artifact@v4
         with:
-          name: inventory-stock-movement-workbook
-          path: Inventory_Stock_Movement_Analysis.xlsx
+          name: inventory-stock-management-dashboard
+          path: Inventory_Stock_Management_Dashboard.xlsx

@@ -1,35 +1,36 @@
-# Inventory & Stock Movement Analysis (Excel)
+# Inventory & Stock Management Dashboard
 
-**Tools:** Python, pandas, openpyxl and Microsoft Excel.
+**Portfolio project by Lakshay Kumar** · Excel, Python, openpyxl and GitHub Actions.
 
-## Genuine transaction dataset
-This project uses the **UCI Online Retail** transaction dataset (541,909 source rows; CC BY 4.0), DOI: https://doi.org/10.24432/C5BW33.
+## Objective
+A practical inventory-control dashboard demonstrating stock visibility, reorder monitoring, supplier reference data, stock movement tracking and illustrative inventory valuation.
 
-The generated workbook analyzes historical product movement: units sold, order frequency, sales value, active months, monthly movement and country demand. It is **not** a live stock-on-hand system. The source does not contain warehouse balances, supplier lead times, reorder points or unit cost.
+## Dashboard features
+- KPI cards: SKU count, units on hand, inventory value, reorder-required SKUs and average lead time.
+- Inventory value and units on hand by category.
+- Stock-status doughnut chart and SKU-level reorder watchlist.
+- Inventory master with calculated stock value, safety gap and stock status.
+- Stock movement register, supplier directory, analysis summaries and metric definitions.
+- Excel tables, filters, frozen headers, number formats and low-stock highlighting.
 
-## Download the workbook
-[Inventory_Stock_Movement_Analysis.xlsx](Inventory_Stock_Movement_Analysis.xlsx)
+## Data transparency
+**All inventory and supplier data is synthetic sample data**, created for portfolio demonstration. It does not represent a real company or operational inventory. The illustrative snapshot date is 30 June 2026. The movement register contains generated sample IN/OUT records. Values must not be presented as real business results or purchasing advice.
 
-The workbook contains Dashboard, Product Movement, Monthly Trend, Country Demand and Read Me sheets, with two embedded charts on the Dashboard.
+## Download
+[Inventory_Stock_Management_Dashboard.xlsx](Inventory_Stock_Management_Dashboard.xlsx)
 
-## Rebuild from source
+## Rebuild
 ```bash
-python -m pip install pandas openpyxl
-mkdir -p data
-python -c "from urllib.request import urlretrieve; urlretrieve('https://archive.ics.uci.edu/ml/machine-learning-databases/00352/Online%20Retail.xlsx', 'data/Online Retail.xlsx')"
+python -m pip install -r requirements.txt
 python build_inventory_workbook.py
 ```
+The script validates unique SKUs, non-negative stock, and workbook structure (six sheets, three charts and Excel tables).
 
-The build script checks the expected 541,909 source rows and re-opens the generated workbook to validate its five sheets and two embedded charts.
+## Metric definitions
+- Inventory value = stock on hand × unit cost.
+- Reorder required = stock on hand ≤ reorder level.
+- Safety gap = stock on hand − reorder level.
+- Average lead time = mean of illustrative SKU lead-time values.
 
-## Separate sample inventory file
-`inventory_data.csv` contains 20 **synthetic** stock records for practicing stock-on-hand, reorder-level and stock-value formulas. It is not the UCI dataset and must not be presented as genuine business inventory.
-
-## Limitations
-- Sales value = Quantity × UnitPrice; it is not profit or inventory valuation.
-- Cancelled invoices and non-positive quantity/price lines are excluded from movement KPIs.
-- No current inventory, reorder recommendation or supplier performance claim can be made from UCI Online Retail alone.
-
-
-## Automated build status
-GitHub Actions downloads the complete UCI source, rebuilds the workbook, validates all five sheets and both dashboard charts, and publishes the resulting `.xlsx` file. The 20-row `inventory_data.csv` remains clearly labeled synthetic practice data; it is not used to claim real inventory balances.
+## Limitation
+This is a static Excel portfolio demonstration, not a live inventory application. The generated workbook uses Excel tables and charts; native PivotTable slicers are not embedded.
